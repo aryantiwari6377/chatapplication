@@ -12,13 +12,18 @@ dotenv.config();
  *      AWS_S3_BUCKET_NAME=my-chat-app-bucket       ← your S3 bucket name
  *
  *  - Make sure the IAM user/role has these S3 permissions:
- *      s3:PutObject, s3:GetObject on arn:aws:s3:::my-chat-app-bucket/chat-uploads/*
+ *      s3:PutObject, s3:GetObject on arn:aws:s3:::my-chat-app-bucket/*
+ *      (covers both chat-uploads/* and ai-docs/*)
  *
  *  - Set the bucket's CORS policy to allow PUT from your frontend origin.
  */
 
 export const s3Client = new S3Client({
   region: process.env.AWS_REGION || 'us-east-1',
+  // Prevent AWS SDK v3 from appending default CRC32 checksum query params
+  // (e.g. x-amz-checksum-crc32=AAAAAA==) to presigned PUT URLs for browser uploads.
+  requestChecksumCalculation: 'WHEN_REQUIRED',
+  responseChecksumValidation: 'WHEN_REQUIRED',
   credentials: {
     accessKeyId: process.env.AWS_ACCESS_KEY_ID || 'REPLACE_WITH_YOUR_ACCESS_KEY_ID',
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'REPLACE_WITH_YOUR_SECRET_ACCESS_KEY',

@@ -199,6 +199,7 @@ import dotenv from "dotenv";
 import cors from "cors";
 import connectdb from "./db.js";
 import userroute from "./routes/userroutes.js";
+import airoute from "./routes/airoutes.js";
 import Message from "./models/messagemodel.js";
 import { verifyToken } from "./middlewares/verifytoken.js";
 //import { startEmailWorker } from "./emailWorker.js";
@@ -207,8 +208,34 @@ dotenv.config();
 
 const app = express();
 
+// Atlas / TLS peers sometimes drop idle sockets → ECONNRESET.
+// Log and keep the process alive instead of dumping an unhandled stack.
+const isBenignNetworkReset = (err) =>
+  err?.code === "ECONNRESET" ||
+  err?.code === "ETIMEDOUT" ||
+  err?.code === "EPIPE" ||
+  err?.message?.includes("ECONNRESET");
+
+process.on("uncaughtException", (err) => {
+  if (isBenignNetworkReset(err)) {
+    console.warn("Ignored network reset:", err.code || err.message);
+    return;
+  }
+  console.error("Uncaught exception:", err);
+});
+
+process.on("unhandledRejection", (reason) => {
+  if (isBenignNetworkReset(reason)) {
+    console.warn("Ignored network reset (rejection):", reason?.code || reason?.message || reason);
+    return;
+  }
+  console.error("Unhandled rejection:", reason);
+});
+
 const allowedOrigins = [
   process.env.FRONTEND_URL,
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
   "https://konekto-web-eta.vercel.app",
 ]
   .filter(Boolean)
@@ -232,14 +259,21 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(express.json());
 
-// Lightweight health check route for Render / cron-job.org / UptimeRobot
+// Health check used by Nginx (and uptime monitors).
+// `instance` changes per process so you can see which backend answered.
 app.get("/health", (req, res) => {
-  console.log(`[HEALTH] Ping received at ${new Date().toISOString()} from ${req.ip}`);
-  res.status(200).json({ status: "ok" });
+  const instance = process.env.INSTANCE_ID || `pid-${process.pid}`;
+  res.set("X-Instance", instance);
+  res.status(200).json({
+    status: "ok",
+    instance,
+    pid: process.pid,
+    port: Number(process.env.PORT || 5000),
+  });
 });
 
 app.use("/api", userroute);
-
+app.use("/api", airoute);
 await connectdb();
 
 // Start SQS email worker (polls queue and sends emails via nodemailer)
@@ -271,12 +305,77 @@ const io = new Server(server, {
   },
 });
 
+// Share Socket.IO events across Node processes behind Nginx.
+// Without this, a user on api-1 never receives a message handled by api-2.
+let redisCmd = null;
+if (process.env.REDIS_URL) {
+  try {
+    // Redis adapter is optional — only used when REDIS_URL is set (multi-instance).
+    // Install @socket.io/redis-adapter and redis packages to enable it.
+    const { createClient } = await import("redis");
+    const { createAdapter } = await import("@socket.io/redis-adapter");
+    const pubClient = createClient({ url: process.env.REDIS_URL });
+    const subClient = pubClient.duplicate();
+    pubClient.on("error", (err) => console.error("Redis error:", err.message));
+    subClient.on("error", (err) => console.error("Redis subscriber error:", err.message));
+    await Promise.all([pubClient.connect(), subClient.connect()]);
+    io.adapter(createAdapter(pubClient, subClient));
+    redisCmd = pubClient;
+    console.log("Socket.IO Redis adapter connected");
+  } catch (error) {
+    console.error("Redis adapter unavailable. Run a single Node process only:", error.message);
+  }
+} else {
+  console.log("REDIS_URL not set — sockets stay on this process only");
+}
+
+const roomFor = (userId) => String(userId);
+
+const emitToUser = (userId, event, payload) => {
+  if (!userId) return;
+  io.to(roomFor(userId)).emit(event, payload);
+};
+
 const onlineUsers = new Set();
+
+const broadcastOnline = async () => {
+  if (redisCmd) {
+    const members = await redisCmd.sMembers("chat:online");
+    io.emit("onlineUsers", members);
+    return;
+  }
+  io.emit("onlineUsers", Array.from(onlineUsers));
+};
+
+const markOnline = async (userId) => {
+  const id = roomFor(userId);
+  if (redisCmd) {
+    await redisCmd.incr(`chat:presence:${id}`);
+    await redisCmd.sAdd("chat:online", id);
+  } else {
+    onlineUsers.add(userId);
+  }
+  await broadcastOnline();
+};
+
+const markOffline = async (userId) => {
+  const id = roomFor(userId);
+  if (redisCmd) {
+    const left = await redisCmd.decr(`chat:presence:${id}`);
+    if (left <= 0) {
+      await redisCmd.del(`chat:presence:${id}`);
+      await redisCmd.sRem("chat:online", id);
+    }
+  } else {
+    onlineUsers.delete(userId);
+  }
+  await broadcastOnline();
+};
 // const onlineUsers = new Map();
 
 const userSockets = {};
 
-io.on("connection", (socket) => {
+io.on("connection", async (socket) => {
   console.log(`User connected: ${socket.id}`);
 
   const token = socket.handshake.query.token;
@@ -299,43 +398,28 @@ io.on("connection", (socket) => {
     userSockets[userId] = [];
   }
   userSockets[userId].push(socket.id);
+  socket.join(roomFor(user.id));
 
-  onlineUsers.add(user.id);
-  io.emit("onlineUsers", Array.from(onlineUsers));
+  await markOnline(user.id);
 
   console.log("User connected:", user.id);
   console.log("Current online users:", onlineUsers);
 
   //new
   socket.on("callUser", ({ receiverId, signalData, from }) => {
-    const receiverSockets = userSockets[receiverId] || [];
-    receiverSockets.forEach((socketId) => {
-      io.to(socketId).emit("incomingCall", { from, signalData });
-    });
+    emitToUser(receiverId, "incomingCall", { from, signalData });
   });
 
-  // Handle Call Answering
   socket.on("answerCall", ({ to, signal }) => {
-    const senderSockets = userSockets[to] || [];
-    senderSockets.forEach((socketId) => {
-      io.to(socketId).emit("callAccepted", signal);
-    });
+    emitToUser(to, "callAccepted", signal);
   });
 
-  // Handle Call Rejection
   socket.on("rejectCall", ({ to }) => {
-    const senderSockets = userSockets[to] || [];
-    senderSockets.forEach((socketId) => {
-      io.to(socketId).emit("callRejected");
-    });
+    emitToUser(to, "callRejected");
   });
 
-  // Handle Call End
   socket.on("endCall", ({ to }) => {
-    const senderSockets = userSockets[to] || [];
-    senderSockets.forEach((socketId) => {
-      io.to(socketId).emit("callEnded");
-    });
+    emitToUser(to, "callEnded");
   });
 
   socket.on(
@@ -387,17 +471,16 @@ io.on("connection", (socket) => {
         const message = new Message(messagePayload);
         await message.save();
 
-        console.log("New message saved:", message._id, message.messageType);
+        console.log(
+          "New message saved:",
+          message._id,
+          message.messageType,
+          "on",
+          process.env.INSTANCE_ID || process.pid
+        );
 
-        const senderSockets = userSockets[senderId] || [];
-        senderSockets.forEach((socketId) => {
-          io.to(socketId).emit("receiveMessage", message);
-        });
-
-        const receiverSockets = userSockets[receiverId] || [];
-        receiverSockets.forEach((socketId) => {
-          io.to(socketId).emit("receiveMessage", message);
-        });
+        emitToUser(senderId, "receiveMessage", message);
+        emitToUser(receiverId, "receiveMessage", message);
 
         console.log(
           `Message emitted to sender ${senderId} and receiver ${receiverId}`
@@ -408,14 +491,13 @@ io.on("connection", (socket) => {
     }
   );
 
-  socket.on("userOffline", (userId) => {
+  socket.on("userOffline", async (userId) => {
     console.log("User offline:", userId);
-    onlineUsers.delete(userId);
-    io.emit("onlineUsers", Array.from(onlineUsers));
+    await markOffline(userId);
   });
 
   socket.on("typing", ({ senderId, receiverId, isTyping }) => {
-    socket.to(receiverId).emit("displayTyping", { senderId, isTyping });
+    emitToUser(receiverId, "displayTyping", { senderId, isTyping });
   });
 
   //     socket.on('disconnect', () => {
@@ -426,19 +508,23 @@ io.on("connection", (socket) => {
 
   //pls check need to check scket id=== arrya matching socket id in multiple device case
 
-  socket.on("disconnect", () => {
-    // Remove disconnected socket ID
+  socket.on("disconnect", async () => {
     userSockets[user.id] = (userSockets[user.id] || []).filter(
       (socketId) => socketId !== socket.id
     );
 
-    // Mark user offline only if no connections remain
-    if (userSockets[user.id].length === 0) {
+    if (redisCmd) {
+      // One decrement per socket, including sockets on the other Nginx backend.
+      await markOffline(user.id);
+    } else if (userSockets[user.id].length === 0) {
       delete userSockets[user.id];
       onlineUsers.delete(user.id);
+      await broadcastOnline();
     }
 
-    io.emit("onlineUsers", Array.from(onlineUsers));
+    if (userSockets[user.id]?.length === 0) {
+      delete userSockets[user.id];
+    }
 
     console.log("User disconnected:", user.id);
   });

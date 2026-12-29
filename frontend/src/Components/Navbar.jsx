@@ -1,7 +1,7 @@
 import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faBell, faMessage } from '@fortawesome/free-regular-svg-icons';
-import { faGear, faUserGroup, faChevronLeft, faChevronRight } from '@fortawesome/free-solid-svg-icons';
+import { faGear, faUserGroup, faChevronLeft, faChevronRight, faWandMagicSparkles } from '@fortawesome/free-solid-svg-icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 
 function Navbar({ isSidebarExpanded, setisSidebarExpanded }) {
@@ -26,6 +26,12 @@ function Navbar({ isSidebarExpanded, setisSidebarExpanded }) {
       label: 'Group',
       icon: faUserGroup,
       isActive: location.pathname === '/nodata',
+    },
+    {
+      path: '/ai',
+      label: 'AI Assistant',
+      icon: faWandMagicSparkles,
+      isActive: location.pathname === '/ai',
     },
     {
       path: '/setting',

@@ -43,6 +43,11 @@ import {logout} from '../controllers/auth/logout.js';
 // const upload = multer({ storage: storage });
 import {upload} from '../util/cloudinary.js';
 import { getPresignedUrl } from '../controllers/user/getpresignedurl.js';
+import { getAiPresignedUrl } from '../controllers/ai/getAiPresignedUrl.js';
+import { saveAiDocument }    from '../controllers/ai/saveAiDocument.js';
+import { getAiDocuments }    from '../controllers/ai/getAiDocuments.js';
+import { processAiDocument } from '../controllers/ai/processAiDocument.js';
+import { getAiDocumentChunks } from '../controllers/ai/getAiDocumentChunks.js';
 
 dotenv.config();
 
@@ -74,5 +79,12 @@ router.post('/upload-image', authenticationcheck,upload.single('image'), profile
 
 // S3 presigned-URL endpoint for chat file attachments
 router.post('/get-presigned-url', authenticationcheck, getPresignedUrl);
+
+// ── AI Assistant document endpoints ──────────────────────────────────────────
+router.post('/ai/get-presigned-url',        authenticationcheck, getAiPresignedUrl);
+router.post('/ai/documents',                authenticationcheck, saveAiDocument);
+router.get('/ai/documents',                 authenticationcheck, getAiDocuments);
+router.post('/ai/documents/:id/process',    authenticationcheck, processAiDocument);
+router.get('/ai/documents/:id/chunks',      authenticationcheck, getAiDocumentChunks);
 
 export default router;

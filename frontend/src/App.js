@@ -62,6 +62,7 @@ import TryChat from './Pages/TryChat';
 import Passwordresetpage from './Pages/Passwordresetpage';
 import Nodata from './Pages/Nodata';
 import Settingpage from './Pages/Settingpage';
+import AiAssistantPage from './Pages/AiAssistantPage';
 
 // Blocks already-logged-in users from visiting /login or /signup
 function PublicRoute({ children }) {
@@ -134,6 +135,7 @@ function AppContent() {
         <Route path="/check" element={<ProtectedRoute><Try /></ProtectedRoute>} />
         <Route path="/chatchat/:id" element={<ProtectedRoute><TryChat /></ProtectedRoute>} />
         <Route path="/nodata" element={<ProtectedRoute><Nodata /></ProtectedRoute>} />
+        <Route path="/ai" element={<ProtectedRoute><AiAssistantPage /></ProtectedRoute>} />
         <Route path="/setting" element={<ProtectedRoute><Settingpage /></ProtectedRoute>} />
       </Routes>
     </div>

@@ -172,6 +172,9 @@ const stopRingSound = () => {
     if (!socketRef.current) {
       socketRef.current = io(SOCKET_URL, {
         query: { token: userToken },
+        // WebSocket only: each connection stays on one Node process,
+        // so Nginx can round-robin without breaking Socket.IO polling.
+        transports: ["websocket"],
       });
 
       socketRef.current.on('connect', () => {

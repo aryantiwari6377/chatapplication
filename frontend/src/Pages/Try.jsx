@@ -200,7 +200,10 @@ const Try = () => {
   useEffect(() => {
     const userToken = localStorage.getItem('token');
     if (!userToken) return;
-    const socket = io(getSocketUrl(), { query: { token: userToken } });
+    const socket = io(getSocketUrl(), {
+      query: { token: userToken },
+      transports: ["websocket"],
+    });
 
     socket.on('receiveMessage', (message) => {
       const friendId = message.sender ?? message.senderId;
