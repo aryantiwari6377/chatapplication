@@ -20,7 +20,11 @@ import {
   isImageFile,
   isPdfFile,
 } from '../../Services/ai/aiService';
-import { uploadAiDocument } from '../../Services/ai/uploadAiDocument';
+import {
+  isExtractableDocument,
+  processAiDocument,
+  uploadAiDocument,
+} from '../../Services/ai/uploadAiDocument';
 
 function getFileIcon(doc) {
   if (isPdfFile(doc)) return faFilePdf;
@@ -39,12 +43,13 @@ function AiDocumentPane({
 }) {
   const inputRef = useRef(null);
   const [isDragging, setIsDragging] = useState(false);
-  // S3 upload state
+  // S3 upload + RAG indexing state
   const [uploadProgress, setUploadProgress] = useState(null); // null = idle, 0-100 = uploading
+  const [uploadStage, setUploadStage]       = useState('');   // status label during upload/index
   const [uploadError, setUploadError]       = useState('');
   const [uploadDone, setUploadDone]         = useState(false);
 
-  // Wraps the parent's onUploadFile with S3 upload + progress tracking
+  // Wraps the parent's onUploadFile with S3 upload + progress tracking + RAG indexing
   const handleFiles = async (fileList) => {
     const file = fileList?.[0];
     if (!file) return;
@@ -52,40 +57,71 @@ function AiDocumentPane({
     setUploadError('');
     setUploadDone(false);
     setUploadProgress(0);
+    setUploadStage('Uploading to S3…');
 
     try {
-      // Upload to S3 and save metadata to MongoDB
+      // Step 1: Upload to S3 and save metadata to MongoDB
       const savedDoc = await uploadAiDocument(file, (pct) => setUploadProgress(pct));
+
+      let finalStatus = savedDoc.status;
+
+      // Step 2: Automatically extract text, split into chunks, and generate embeddings
+      if (isExtractableDocument(file)) {
+        setUploadProgress(100);
+        setUploadStage('Extracting text, chunking & generating embeddings…');
+        try {
+          const processed = await processAiDocument(savedDoc.id);
+          finalStatus = processed?.document?.status || 'ready';
+        } catch (procErr) {
+          const procMsg =
+            procErr?.response?.data?.message ||
+            procErr.message ||
+            'Uploaded to S3, but indexing failed.';
+          setUploadError(procMsg);
+          finalStatus = 'error';
+        }
+      }
 
       setUploadProgress(100);
       setUploadDone(true);
+      setUploadStage(
+        finalStatus === 'ready'
+          ? 'Ready for RAG Q&A!'
+          : finalStatus === 'error'
+          ? 'Saved to S3 (indexing failed).'
+          : 'Uploaded to S3.'
+      );
 
       // Build a local document record for the AI pane preview
-      // (publicUrl lets us render the PDF/image inline via the S3 URL)
       const docRecord = {
         id:         savedDoc.id,
         name:       savedDoc.fileName,
         size:       savedDoc.fileSize,
         type:       savedDoc.fileType,
-        previewUrl: savedDoc.publicUrl,   // S3 public URL — works as long as bucket is public
+        previewUrl: savedDoc.publicUrl,
         textContent: null,
         isTruncated: false,
         requiresReupload: false,
         s3Key:      savedDoc.s3Key,
         publicUrl:  savedDoc.publicUrl,
-        status:     savedDoc.status,      // 'uploaded'
+        status:     finalStatus,
       };
 
       // Hand off to parent (AiAssistantPage) which attaches it to the conversation
       onUploadFile(docRecord);
 
       // Clear progress bar after a short pause
-      setTimeout(() => { setUploadProgress(null); setUploadDone(false); }, 2000);
+      setTimeout(() => {
+        setUploadProgress(null);
+        setUploadDone(false);
+        setUploadStage('');
+      }, 2500);
     } catch (err) {
       console.error('[AI Upload]', err);
       const msg = err?.response?.data?.message || err.message || 'Upload failed. Please try again.';
       setUploadError(msg);
       setUploadProgress(null);
+      setUploadStage('');
     }
   };
 
@@ -180,7 +216,7 @@ function AiDocumentPane({
         <div className="px-4 py-2 bg-[rgba(27,32,38,255)] border-b border-gray-700/60 flex-shrink-0">
           <div className="flex items-center justify-between mb-1">
             <span className="text-[11px] text-gray-300">
-              {uploadDone ? 'Upload complete!' : 'Uploading to S3…'}
+              {uploadStage || (uploadDone ? 'Upload complete!' : 'Uploading to S3…')}
             </span>
             <span className="text-[11px] text-gray-400">{uploadProgress}%</span>
           </div>
@@ -193,7 +229,7 @@ function AiDocumentPane({
           {uploadDone && (
             <p className="text-[10px] text-green-400 mt-1 flex items-center gap-1">
               <FontAwesomeIcon icon={faCheckCircle} />
-              Saved to S3 and MongoDB. Ready for RAG pipeline.
+              {uploadStage || 'Saved to S3 and MongoDB.'}
             </p>
           )}
         </div>

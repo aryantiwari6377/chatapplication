@@ -37,8 +37,10 @@ const documentChunkSchema = new mongoose.Schema({
 
   charCount: { type: Number, required: true },
 
-  // Phase 3 (not used yet): embedding vector will live here
-  // embedding: { type: [Number], default: undefined },
+  // Phase 3: Vector embedding stored for MongoDB Atlas Vector Search
+  embedding: { type: [Number], default: undefined },
+  embeddingModel: { type: String, default: undefined },
+  embeddingDimensions: { type: Number, default: undefined },
 
   createdAt: { type: Date, default: Date.now },
 });

@@ -54,6 +54,7 @@ function AiChatPane({
   const [isDragging, setIsDragging] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
   const [feedback, setFeedback] = useState({});
+  const [expandedSource, setExpandedSource] = useState(null);
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
@@ -236,6 +237,58 @@ function AiChatPane({
                       {msg.content}
                     </div>
 
+                    {/* RAG Source Citations */}
+                    {!isUser && Array.isArray(msg.sources) && msg.sources.length > 0 && (
+                      <div className="mt-2 w-full">
+                        <div className="flex flex-wrap gap-1.5">
+                          {msg.sources.map((src) => {
+                            const key = `${msg.id}_${src.sourceNumber}`;
+                            const isOpen = expandedSource === key;
+                            const pct =
+                              typeof src.score === 'number'
+                                ? `${Math.round(src.score * 100)}%`
+                                : null;
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() => setExpandedSource(isOpen ? null : key)}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-medium border transition ${
+                                  isOpen
+                                    ? 'bg-[rgba(192,52,48,0.2)] border-[rgba(192,52,48,0.7)] text-white'
+                                    : 'bg-[rgba(41,45,54,255)] border-gray-700 text-gray-300 hover:border-gray-500 hover:text-white'
+                                }`}
+                                title="Click to preview retrieved passage"
+                              >
+                                <span className="font-semibold text-[rgba(255,120,115,1)]">
+                                  [{src.sourceNumber}]
+                                </span>
+                                <span className="max-w-[140px] truncate">{src.fileName}</span>
+                                <span className="text-gray-400">p.{src.pageNumber}</span>
+                                {pct && <span className="text-green-400">{pct}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {msg.sources.map((src) => {
+                          const key = `${msg.id}_${src.sourceNumber}`;
+                          if (expandedSource !== key) return null;
+                          return (
+                            <div
+                              key={`${key}_preview`}
+                              className="mt-1.5 p-2.5 rounded-xl bg-[rgba(29,34,41,255)] border border-gray-700/70 text-[11px] text-gray-300 leading-relaxed"
+                            >
+                              <p className="text-[10px] font-semibold text-gray-400 mb-1">
+                                Source {src.sourceNumber} · {src.fileName} (Page {src.pageNumber}, Chunk #{src.chunkIndex})
+                              </p>
+                              <p className="whitespace-pre-wrap break-words">{src.snippet}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     {/* Meta + Action Bar */}
                     <div className="flex items-center gap-3 mt-1.5 px-1">
                       <span className="text-[10px] text-gray-500">{formatTime(msg.timestamp)}</span>
@@ -388,8 +441,7 @@ function AiChatPane({
             </button>
           </div>
           <p className="text-[10px] text-gray-500 text-center mt-2">
-            UI Preview mode — connect your AI/RAG backend inside{' '}
-            <code className="text-gray-400">src/Services/ai/aiService.js</code>
+            Answers are grounded in your uploaded documents via Gemini Embeddings + MongoDB Atlas Vector Search.
           </p>
         </form>
       </div>

@@ -1,20 +1,13 @@
+import axiosInstance from '../axiosInstance';
+
 /**
- * AI Assistant Service (UI Preview Stub)
- * --------------------------------------
- * When you are ready to connect a real AI / RAG backend, replace the mock
- * implementation inside `askAiAssistant` with an API call using `axiosInstance`,
- * for example:
- *
- *   const res = await axiosInstance.post('/ai/ask', {
- *     question,
- *     model,
- *     documentName: activeDocument?.name,
- *     history,
- *   });
- *   return res.data.answer;
- *
- * And replace `uploadAiDocument` with a multipart FormData upload to your
- * backend (which parses PDF/DOCX/TXT, chunks it, generates embeddings, etc.).
+ * AI Assistant Service
+ * --------------------
+ * Calls POST /api/ai/ask which performs:
+ *   1. Embed the user's question (Gemini)
+ *   2. Retrieve top-K relevant chunks (MongoDB Atlas Vector Search)
+ *   3. Send retrieved context + question + recent history to Gemini
+ *   4. Return `{ answer, sources, mode, model }`
  */
 
 export const AI_MODELS = [
@@ -55,17 +48,33 @@ export const isImageFile = (file) => {
   return file.type?.startsWith('image/') || ['PNG', 'JPG', 'JPEG', 'WEBP'].includes(getFileExtension(file.name));
 };
 
+const isValidMongoId = (id) =>
+  typeof id === 'string' && /^[a-f\d]{24}$/i.test(id);
+
 /**
- * Placeholder response generator for UI prototyping.
- * Replace this body with your real backend call once built.
+ * Calls the backend RAG endpoint to answer a question using uploaded documents.
+ *
+ * @returns {Promise<{ answer: string, sources: object[], mode: string, model: string }>}
  */
-export async function askAiAssistant({ question, model, activeDocument }) {
-  await new Promise((resolve) => setTimeout(resolve, 650));
+export async function askAiAssistant({ question, model, activeDocument, history = [] }) {
+  const payload = {
+    question: question.trim(),
+    model,
+    history: history.slice(-6).map((m) => ({
+      role: m.role,
+      content: m.content,
+    })),
+  };
 
-  const modelLabel = AI_MODELS.find((m) => m.id === model)?.label || 'AI';
-  const docContextLine = activeDocument
-    ? `\n\nAttached document detected: "${activeDocument.name}" (${getFileExtension(activeDocument.name)}, ${formatFileSize(activeDocument.size)}). Once your backend extracts and indexes this file, answers will cite passages directly from it.`
-    : '\n\nTip: Upload a PDF, TXT, MD, CSV, or image using the paperclip button or the Documents panel to preview side-by-side Document Q&A.';
+  if (isValidMongoId(activeDocument?.id)) {
+    payload.documentId = activeDocument.id;
+  }
 
-  return `[UI Preview — ${modelLabel} not connected yet]\n\nYou asked: "${question.trim()}"${docContextLine}\n\nTo make this live, replace askAiAssistant() inside src/Services/ai/aiService.js with a call to your backend AI / RAG endpoint.`;
+  const { data } = await axiosInstance.post('/ai/ask', payload);
+  return {
+    answer: data.answer || 'No answer was returned.',
+    sources: Array.isArray(data.sources) ? data.sources : [],
+    mode: data.mode || 'general',
+    model: data.model || model,
+  };
 }

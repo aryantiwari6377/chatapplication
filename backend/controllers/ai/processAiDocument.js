@@ -14,6 +14,11 @@ import AiDocument from '../../models/aidocumentmodel.js';
 import DocumentChunk from '../../models/documentchunkmodel.js';
 import { extractDocumentPagesFromS3 } from '../../util/rag/pdfExtractor.js';
 import { chunkPages } from '../../util/rag/textChunker.js';
+import {
+  EMBEDDING_DIMENSIONS,
+  EMBEDDING_MODEL,
+  generateEmbeddingsBatch,
+} from '../../util/rag/embeddings.js';
 
 const DEFAULT_CHUNK_SIZE = 1000;
 const DEFAULT_CHUNK_OVERLAP = 150;
@@ -80,10 +85,17 @@ export const processAiDocument = async (req, res) => {
       throw err;
     }
 
-    // ── Step 3: Save chunks idempotently (safe to re-process) ────────────────
+    // ── Step 3: Generate vector embeddings for every chunk ───────────────────
+    const chunkTexts = chunks.map((chunk) => chunk.text);
+    const vectors = await generateEmbeddingsBatch(chunkTexts, {
+      taskType: 'RETRIEVAL_DOCUMENT',
+      title: doc.fileName,
+    });
+
+    // ── Step 4: Save chunks + vectors idempotently (safe to re-process) ──────
     await DocumentChunk.deleteMany({ documentId: doc._id, userId });
 
-    const chunkDocs = chunks.map((chunk) => ({
+    const chunkDocs = chunks.map((chunk, idx) => ({
       documentId: doc._id,
       userId,
       fileName: doc.fileName,
@@ -91,6 +103,9 @@ export const processAiDocument = async (req, res) => {
       chunkIndex: chunk.chunkIndex,
       text: chunk.text,
       charCount: chunk.charCount,
+      embedding: vectors[idx],
+      embeddingModel: EMBEDDING_MODEL,
+      embeddingDimensions: vectors[idx].length,
     }));
 
     await DocumentChunk.insertMany(chunkDocs);
@@ -102,11 +117,11 @@ export const processAiDocument = async (req, res) => {
     await doc.save();
 
     console.log(
-      `[RAG] Processed "${doc.fileName}" → ${totalPages} page(s), ${chunks.length} chunk(s) (size=${chunkSize}, overlap=${chunkOverlap})`
+      `[RAG] Processed "${doc.fileName}" → ${totalPages} page(s), ${chunks.length} chunk(s), ${vectors.length} embedding(s) (${EMBEDDING_MODEL}, dim=${EMBEDDING_DIMENSIONS})`
     );
 
     return res.status(200).json({
-      message: 'Document extracted and chunked successfully.',
+      message: 'Document extracted, chunked, and embedded successfully.',
       document: {
         id: doc._id,
         fileName: doc.fileName,
@@ -116,10 +131,16 @@ export const processAiDocument = async (req, res) => {
         totalPages,
         totalChars: fullText.length,
         totalChunks: chunks.length,
+        embeddedChunks: vectors.length,
+        embeddingModel: EMBEDDING_MODEL,
+        embeddingDimensions: vectors[0]?.length || EMBEDDING_DIMENSIONS,
         chunkSize,
         chunkOverlap,
       },
-      previewChunks: chunks.slice(0, 3),
+      previewChunks: chunks.slice(0, 3).map((c, idx) => ({
+        ...c,
+        embeddingDimensions: vectors[idx]?.length || 0,
+      })),
     });
   } catch (error) {
     console.error('[RAG] processAiDocument error:', error);

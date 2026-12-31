@@ -20,7 +20,12 @@ import {
   isPdfFile,
   isTextReadableFile,
 } from '../Services/ai/aiService';
-import { fetchAiDocuments, uploadAiDocument } from '../Services/ai/uploadAiDocument';
+import {
+  fetchAiDocuments,
+  isExtractableDocument,
+  processAiDocument,
+  uploadAiDocument,
+} from '../Services/ai/uploadAiDocument';
 
 const STORAGE_KEY = 'ai_assistant_conversations_v1';
 const MAX_TEXT_PREVIEW_LENGTH = 50000;
@@ -170,6 +175,13 @@ function AiAssistantPage() {
       docRecord = fileOrRecord;
     } else {
       const savedDoc = await uploadAiDocument(fileOrRecord);
+      let finalStatus = savedDoc.status;
+
+      if (isExtractableDocument(fileOrRecord)) {
+        const processed = await processAiDocument(savedDoc.id);
+        finalStatus = processed?.document?.status || 'ready';
+      }
+
       let textContent = null;
       let isTruncated = false;
       if (isTextReadableFile(fileOrRecord)) {
@@ -196,7 +208,7 @@ function AiAssistantPage() {
         requiresReupload: false,
         s3Key: savedDoc.s3Key,
         publicUrl: savedDoc.publicUrl,
-        status: savedDoc.status,
+        status: finalStatus,
       };
     }
 
@@ -359,7 +371,7 @@ function AiAssistantPage() {
 
     setIsGenerating(true);
     try {
-      const answer = await askAiAssistant({
+      const result = await askAiAssistant({
         question: questionText,
         model: selectedModel,
         activeDocument: docForTurn,
@@ -369,7 +381,9 @@ function AiAssistantPage() {
       const assistantMessage = {
         id: createId('msg'),
         role: 'assistant',
-        content: answer,
+        content: result.answer,
+        sources: result.sources || [],
+        mode: result.mode || 'general',
         timestamp: Date.now(),
       };
 
@@ -384,11 +398,15 @@ function AiAssistantPage() {
             : conv
         )
       );
-    } catch {
+    } catch (err) {
+      const errMsg =
+        err?.response?.data?.message ||
+        err?.message ||
+        'Something went wrong while generating an answer. Please try again.';
       const errorMessage = {
         id: createId('msg'),
         role: 'assistant',
-        content: 'Something went wrong while generating a preview response. Please try again.',
+        content: errMsg,
         timestamp: Date.now(),
       };
 
@@ -482,8 +500,8 @@ function AiAssistantPage() {
                   <h1 className="text-sm sm:text-base font-bold text-white truncate">
                     AI Assistant
                   </h1>
-                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-300">
-                    UI Preview
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-green-500/15 border border-green-500/30 text-[10px] font-semibold text-green-300">
+                    RAG Live
                   </span>
                 </div>
                 <p className="text-[11px] text-green-400 truncate">

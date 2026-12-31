@@ -83,3 +83,36 @@ export const fetchAiDocuments = async () => {
   const { data } = await axiosInstance.get('/ai/documents');
   return data.documents || [];
 };
+
+const EXTRACTABLE_EXTENSIONS = new Set(['pdf', 'txt', 'md', 'csv', 'json']);
+
+/**
+ * Returns true if the backend RAG pipeline can extract & embed this file.
+ */
+export const isExtractableDocument = (fileOrDoc) => {
+  if (!fileOrDoc) return false;
+  const name = fileOrDoc.name || fileOrDoc.fileName || '';
+  const type = (fileOrDoc.type || fileOrDoc.fileType || '').split(';')[0].trim().toLowerCase();
+  const ext = name.split('.').pop()?.toLowerCase() || '';
+  return (
+    type === 'application/pdf' ||
+    type === 'text/plain' ||
+    type === 'text/markdown' ||
+    type === 'text/csv' ||
+    type === 'application/json' ||
+    EXTRACTABLE_EXTENSIONS.has(ext)
+  );
+};
+
+/**
+ * Trigger backend RAG ingestion for an uploaded document:
+ *   S3 download → extract text → chunk → generate embeddings → store in Atlas Vector Search
+ *
+ * @param {string} documentId
+ * @param {object} [options] - Optional { chunkSize, chunkOverlap }
+ * @returns {Promise<object>}
+ */
+export const processAiDocument = async (documentId, options = {}) => {
+  const { data } = await axiosInstance.post(`/ai/documents/${documentId}/process`, options);
+  return data;
+};

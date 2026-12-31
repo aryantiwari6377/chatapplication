@@ -48,6 +48,7 @@ import { saveAiDocument }    from '../controllers/ai/saveAiDocument.js';
 import { getAiDocuments }    from '../controllers/ai/getAiDocuments.js';
 import { processAiDocument } from '../controllers/ai/processAiDocument.js';
 import { getAiDocumentChunks } from '../controllers/ai/getAiDocumentChunks.js';
+import { askAiRag } from '../controllers/ai/askAiRag.js';
 
 dotenv.config();
 
@@ -86,5 +87,6 @@ router.post('/ai/documents',                authenticationcheck, saveAiDocument)
 router.get('/ai/documents',                 authenticationcheck, getAiDocuments);
 router.post('/ai/documents/:id/process',    authenticationcheck, processAiDocument);
 router.get('/ai/documents/:id/chunks',      authenticationcheck, getAiDocumentChunks);
+router.post('/ai/ask',                      authenticationcheck, askAiRag);
 
 export default router;
